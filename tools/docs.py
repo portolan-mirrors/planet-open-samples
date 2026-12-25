@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import urljoin
 from collections import Counter
 from pathlib import Path
 
@@ -684,7 +685,7 @@ def fill_root(name: str, text: str, built: dict[str, list[dict]], counts: dict, 
         n = "1 file, no items" if cfg.single_file(cid) else len(items)
         rows.append([f"[{c['title']}]({cfg.browser_url(cfg.collection_path(cid) + '/collection.json')})",
                      f"`{cid}`", f"`{c['license']}`", n, f"{first} to {last}"])
-    excl = [[f"[{t}]({cfg.UPSTREAM_STAC + p})", why] for p, (t, why) in cfg.EXCLUDED.items()]
+    excl = [[f"[{t}]({urljoin(cfg.UPSTREAM_STAC, p)})", why] for p, (t, why) in cfg.EXCLUDED.items()]
     excl.append([f"[{cfg.RAPIDAI4EO['title']}]({cfg.RAPIDAI4EO['page']})", cfg.RAPIDAI4EO["why"]])
     dropped = st.dropped
     drop_text = ("none" if not dropped else

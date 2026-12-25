@@ -52,6 +52,18 @@ if any(excluded in u for u in asked):
     errors.append("the excluded child was read")
 if f"{known}/a.json" not in docs:
     errors.append(f"a mapped child is followed to its items: {sorted(docs)}")
+# Once a maintainer excludes the external child, it is neither reported
+# nor requested.
+ext = "https://elsewhere.example.org/catalog.json"
+cfg.EXCLUDED[ext] = ("Elsewhere", "Reviewed and excluded.")
+asked.clear()
+try:
+    docs, new = fetch_upstream.crawl(2, get=get)
+finally:
+    del cfg.EXCLUDED[ext]
+if new != ["brand-new/catalog.json"] or any("elsewhere" in u for u in asked):
+    errors.append(f"an excluded external child is still reported or read: {new}")
+
 for e in errors:
     print(f"error  {e}")
 if errors:

@@ -61,6 +61,7 @@ NEW_CHILDREN = SOURCES / "new_children.json"
 UA = {"User-Agent": "portolan-mirror-sync (+https://github.com/portolan-mirrors/planet-open-samples)"}
 SAFE_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./ -]{0,300}\.json")
 SN7_HTTPS = "https://spacenet-dataset.s3.amazonaws.com/"
+SAFE_URL = re.compile(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_./~%-]{0,300}")
 
 
 def get(url: str, method: str = "GET", tries: int = 5):
@@ -123,9 +124,15 @@ def crawl(workers: int, get=get) -> tuple[dict[str, bytes], list[str]]:
                     child = urljoin(url, link["href"])
                     if path == "catalog.json":
                         if not child.startswith(cfg.UPSTREAM_STAC):
-                            # A sample hosted elsewhere is new by definition.
-                            print(f"notice: Planet's root links {child}", flush=True)
-                            new_children.append(child)
+                            # A sample hosted elsewhere is never crawled: it is
+                            # reported until a maintainer excludes it. The URL
+                            # goes into a workflow output and an issue, so an
+                            # odd one is refused rather than passed on.
+                            if not SAFE_URL.fullmatch(child):
+                                raise SystemExit(f"fetch failed: unexpected root child {child!r}")
+                            if child not in cfg.EXCLUDED:
+                                print(f"notice: Planet's root links {child}", flush=True)
+                                new_children.append(child)
                             continue
                         cpath = rel_path(child)
                         if cpath not in cfg.EXCLUDED and cpath.split("/")[0] not in known:
