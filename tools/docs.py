@@ -347,6 +347,10 @@ LIMITS = {
                           "assets, just visual ones.\""],
     "panama-bloom": ["The analytic metadata XML of `20220310_154305_84_2402` does "
                      "not exist upstream, so that item has no XML asset."],
+    "sn7-train-source": ["The training split: each image item has a label item in "
+                         "`sn7-train-labels` for the same area and month."],
+    "sn7-test-source": ["The test split: Planet's STAC lists no labels for it, so "
+                        "this mirror has none."],
     "sn7-train-labels": ["Planet's STAC names each label file "
                          "`<image>.tif_Buildings.geojson`, a key the bucket lacks. "
                          "The mirror links `<image>_Buildings.geojson`, which the "
@@ -530,6 +534,31 @@ def cog_key(items: list[dict]) -> str | None:
     return prefer[0]
 
 
+SKIP_PROPS = {"datetime", "start_datetime", "end_datetime", "license", "created",
+              "updated", "published", "providers", "title", "description"}
+
+
+def property_rows(items: list[dict]) -> list[list]:
+    """Each scalar item property, with its range or its values, for filters."""
+    rows = []
+    keys = dict.fromkeys(k for it in items for k in it["properties"])
+    for k in keys:
+        if k in SKIP_PROPS or k.startswith(("proj:", "pc:")):
+            continue
+        vals = [it["properties"][k] for it in items if k in it["properties"]]
+        if any(isinstance(v, (dict, list)) for v in vals):
+            continue
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+            lo, hi = min(vals), max(vals)
+            shown = f"{lo:g}" if lo == hi else f"{lo:g} to {hi:g}"
+        else:
+            distinct = sorted({str(v) for v in vals})
+            shown = ", ".join(f"`{v}`" for v in distinct[:4]) + (
+                f" and {len(distinct) - 4} more" if len(distinct) > 4 else "")
+        rows.append([f"`{k}`", shown, len(vals)])
+    return rows
+
+
 def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
     """Only what differs by collection: the files, the CRS, the quirks and
     one recipe. The recipes every collection shares are in the group's
@@ -544,18 +573,24 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
     cog = cog_key(items)
     guide = (f"[{cfg.GROUPS[c['group']]['title']} agent guide]"
              f"({cfg.source_url(c['group'] + '/AGENTS.md')})" if c["group"] else None)
-    head = (f"Recipes shared by the collections of this sample: {guide}. " if guide else "")
+    head = (f"Shared recipes: {guide}. " if guide else "")
+    props = property_rows(items)
     lines = [f"# Agent guide: {coll['title']}", "",
              f"{head}Columns and hosts: [catalog agent guide]({cfg.source_url('AGENTS.md')}).", "",
              "## Files in each item", "",
              table(["Asset key", "What it is", "Items"],
-                   [[f"`{k}`", asset_description(k), n] for k, _t, _m, n in counts]), "",
-             "## Coordinate reference systems", ""]
+                   [[f"`{k}`", asset_description(k), n] for k, _t, _m, n in counts]), ""]
+    if props:
+        lines += ["## Item properties to filter on", "",
+                  "Columns of `items.parquet`, from Planet's STAC:", "",
+                  table(["Column", "Values", "Items"], props), ""]
+    lines += ["## Coordinate reference systems", ""]
     stated = {k: n for k, n in crs.items() if k != "not stated in the STAC"}
     if stated:
         lines += ["The item geometry and bbox are WGS 84. The rasters are in "
                   + ", ".join(f"{k} ({plural(n, 'item')})" for k, n in sorted(stated.items()))
-                  + ", from `proj:code`; reproject before you overlay pixels from two zones.", ""]
+                  + ", from `proj:code`"
+                  + ("; reproject before you overlay pixels from two zones." if len(stated) > 1 else "."), ""]
     missing = crs.get("not stated in the STAC", 0)
     if missing:
         bare = [it for it in items if "not stated in the STAC" in crs_counts([it])]
@@ -563,9 +598,8 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
         types = {a.get("type") for it in bare for a in it["assets"].values()
                  if "data" in a.get("roles", [])}
         if bare_cog and guide:
-            how = (f"each COG holds its CRS. The rasterio recipe in the {guide} prints it: "
-                   f"run it with this collection's `items.parquet` URL and `{bare_cog}` in place "
-                   "of its URL and key.")
+            how = (f"the `{bare_cog}` COG holds it; the {guide}'s rasterio recipe, with "
+                   "this collection's URL and key, prints it.")
         elif bare_cog:
             how = "each COG holds its CRS; the rasterio recipe below prints it."
         elif types <= {"application/geo+json"}:
@@ -575,7 +609,7 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
                    "downloading the whole file.")
         else:
             how = "the file holds its CRS."
-        lines += [f"Planet's STAC gives no `proj:code` for {plural(missing, 'item')}; {how}", ""]
+        lines += [f"No `proj:code` for {plural(missing, 'item')} in Planet's STAC; {how}", ""]
     epsg = sorted(k for k in crs if k.startswith("EPSG:"))
     if epsg and any("proj:code" in it["properties"] for it in items):
         lines += ["<!-- claim check: the CRS codes above appear in the index\n"
@@ -585,9 +619,9 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
         lines += ["## Quirks", ""] + [f"- {x}" for x in LIMITS[cid]] + [""]
     if key:
         lines += ["## Recipe", "",
-                  (f"The `{key}` file of every item, oldest first, with its size:"
+                  (f"Every `{key}` file, oldest first:"
                    if all(key in it["assets"] for it in items) else
-                   f"The `{key}` file of each item that has one, oldest first, with its size:"), "", "```sql",
+                   f"Every `{key}` file (not all items have one), oldest first:"), "", "```sql",
                   f"SELECT id, {sql_time(items)} AS acquired, assets.{sql_ident(key)}.href AS href,",
                   f"       assets.{sql_ident(key)}.\"file:size\" AS bytes",
                   f"FROM read_parquet('{url}')",
