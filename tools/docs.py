@@ -522,12 +522,12 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
     crs = crs_counts(items)
     key = data_key(items)
     counts = asset_counts(items)
+    cog = cog_key(items)
     guide = (f"[{cfg.GROUPS[c['group']]['title']} agent guide]"
-             f"({cfg.source_url(c['group'] + '/AGENTS.md')})" if c["group"]
-             else f"[catalog agent guide]({cfg.source_url('AGENTS.md')})")
+             f"({cfg.source_url(c['group'] + '/AGENTS.md')})" if c["group"] else None)
+    head = (f"Recipes shared by the collections of this sample: {guide}. " if guide else "")
     lines = [f"# Agent guide: {coll['title']}", "",
-             f"Recipes shared by the collections of this sample: {guide}. Columns and "
-             f"hosts: [catalog agent guide]({cfg.source_url('AGENTS.md')}).", "",
+             f"{head}Columns and hosts: [catalog agent guide]({cfg.source_url('AGENTS.md')}).", "",
              "## Files in each item", "",
              table(["Asset key", "What it is", "Items"],
                    [[f"`{k}`", asset_description(k), n] for k, _t, _m, n in counts]), "",
@@ -539,9 +539,22 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
                   + ", from `proj:code`; reproject before you overlay pixels from two zones.", ""]
     missing = crs.get("not stated in the STAC", 0)
     if missing:
-        lines += [f"Planet's STAC gives no `proj:code` for {plural(missing, 'item')}; "
-                  "the file holds its CRS (the rasterio recipe in the "
-                  f"{guide} prints it).", ""]
+        types = {a.get("type") for it in items for a in it["assets"].values()
+                 if "data" in a.get("roles", [])}
+        if cog and guide:
+            how = (f"each COG holds its CRS. The rasterio recipe in the {guide} prints it: "
+                   f"run it with this collection's `items.parquet` URL and `{cog}` in place "
+                   "of its URL and key.")
+        elif cog:
+            how = "each COG holds its CRS; the rasterio recipe below prints it."
+        elif types <= {"application/geo+json"}:
+            how = "the data are GeoJSON, in longitude and latitude (WGS 84)."
+        elif "application/x-hdf5" in types:
+            how = ("the HDF5 file holds its georeferencing; reading it means "
+                   "downloading the whole file.")
+        else:
+            how = "the file holds its CRS."
+        lines += [f"Planet's STAC gives no `proj:code` for {plural(missing, 'item')}; {how}", ""]
     epsg = sorted(k for k in crs if k.startswith("EPSG:"))
     if epsg and any("proj:code" in it["properties"] for it in items):
         lines += ["<!-- claim check: the CRS codes above appear in the index\n"
@@ -555,6 +568,13 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
                   f"SELECT id, {sql_time(items)} AS acquired, assets.{sql_ident(key)}.href AS href,",
                   f"       assets.{sql_ident(key)}.\"file:size\" AS bytes",
                   f"FROM read_parquet('{url}')", "ORDER BY acquired;", "```", ""]
+    if not guide:
+        # No group guide holds the shared recipes for this collection.
+        lines += ["Items whose footprint contains a point (here a point inside "
+                  "the first item's footprint):", ""] + point_recipe(cid, items) + [""]
+        if cog:
+            lines += ["Read a small overview of one file with rasterio (range "
+                      "requests, not the whole file):", ""] + rasterio_recipe(cid, cog) + [""]
     lines += related(cid)
     return "\n".join(lines)
 
@@ -671,14 +691,16 @@ def group_agents(gid: str, cids: list[str], built: dict[str, list[dict]]) -> str
         f"FROM read_parquet([\n  {urls}\n], union_by_name = true)",
         "GROUP BY collection ORDER BY items DESC;", "```", ""]
     first = idx[0]
-    lines += [f"Items whose footprint contains a point, here in `{first}` (swap the "
-              "URL for another collection; the point is inside its first item):", ""]
+    lines += [f"Items whose footprint contains a point. The point is inside the first "
+              f"item of `{first}`; for another collection, change both the URL and the "
+              "point:", ""]
     lines += point_recipe(first, built[first]) + [""]
     cog = next(((c, k) for c in idx if (k := cog_key(built[c]))), None)
     if cog:
         lines += [f"Read a small overview of one file with rasterio, here the `{cog[1]}` "
                   f"file of `{cog[0]}` (range requests, not the whole file; it prints "
-                  "the CRS the STAC may not state):", ""]
+                  "the CRS the STAC may not state). For another collection, change the "
+                  "URL and the asset key:", ""]
         lines += rasterio_recipe(*cog) + [""]
     if any(cfg.single_file(c) for c in cids):
         lines += [f"{', '.join(f'`{c}`' for c in cids if cfg.single_file(c))} is a single-file "
