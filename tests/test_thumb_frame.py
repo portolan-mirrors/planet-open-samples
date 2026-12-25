@@ -46,6 +46,15 @@ wide = tf.choose(tall, tall)
 check(abs(tf.aspect(wide) - 1.5) < 0.01 and wide[0] < tall[0] and wide[2] > tall[2]
       and wide[1:4:2] == tall[1:4:2], f"a tall regional frame is widened to 3:2: {wide}")
 
+# A site-sized frame (ft-mckay-crop-biomass, under 0.01 degrees tall) stays
+# 3:2 through the CLI's printed coordinates.
+site = "-111.844603,57.467176,-111.823111,57.475871"
+got = subprocess.run([sys.executable, str(Path(tf.__file__)),
+                      "-111.837765,57.467571,-111.829950,57.475476", site],
+                     capture_output=True, text=True, check=True).stdout.strip()
+printed = tuple(map(float, got.split(",")))
+check(abs(tf.aspect(printed) - 1.5) < 0.01, f"a site frame prints 3:2, got {tf.aspect(printed):.3f}")
+
 for e in errors:
     print(f"error  {e}")
 if errors:

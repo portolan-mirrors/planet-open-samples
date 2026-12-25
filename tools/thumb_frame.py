@@ -62,7 +62,8 @@ def main() -> int:
     framed = tuple(map(float, sys.argv[2].split(",")))
     out = choose(data, framed)
     # A kept frame passes through as given: rounding could cut the data.
-    print(sys.argv[2] if out == framed else ",".join(f"{v:.3f}" for v in out))
+    # Six decimals: three would move a site-sized frame (0.01 degrees) off 3:2.
+    print(sys.argv[2] if out == framed else ",".join(f"{v:.6f}" for v in out))
     return 0
 
 
