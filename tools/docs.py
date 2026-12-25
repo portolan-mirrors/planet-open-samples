@@ -508,13 +508,19 @@ def point_recipe(cid: str, items: list[dict]) -> list[str]:
 
 
 def cog_key(items: list[dict]) -> str | None:
-    """The COG asset key with the `data` role that most items carry (not a
-    `-source` file), imagery first; None when the collection has no COG."""
+    """The COG asset key with the `data` role: the one the overview draws if
+    every item has it, else the one most items carry (not a `-source`
+    file), imagery first; None when the collection has no COG."""
     counts = Counter(k for it in items for k, a in it["assets"].items()
                      if "data" in a.get("roles", []) and a.get("type") == cfg.COG_TYPE
                      and not k.endswith("-source"))
     if not counts:
         return None
+    # The asset the collection's overview draws, when every item has it.
+    cid = items[0].get("collection")
+    drawn = cfg.COLLECTIONS.get(cid, {}).get("overview")
+    if drawn and counts.get(drawn) == len(items):
+        return drawn
     best = max(counts.values())
     prefer = sorted(k for k, n in counts.items() if n == best)
     for want in ("visual", "mosaic", "sr", "ortho-rgb"):
