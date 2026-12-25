@@ -545,8 +545,8 @@ def property_rows(items: list[dict]) -> list[list]:
     for k in keys:
         if k in SKIP_PROPS or k.startswith(("proj:", "pc:")):
             continue
-        vals = [it["properties"][k] for it in items if k in it["properties"]]
-        if any(isinstance(v, (dict, list)) for v in vals):
+        vals = [v for it in items if (v := it["properties"].get(k)) is not None]
+        if not vals or any(isinstance(v, (dict, list)) for v in vals):
             continue
         if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
             lo, hi = min(vals), max(vals)
@@ -557,6 +557,22 @@ def property_rows(items: list[dict]) -> list[list]:
                 f" and {len(distinct) - 4} more" if len(distinct) > 4 else "")
         rows.append([f"`{k}`", shown, len(vals)])
     return rows
+
+
+def property_claim(cid: str, items: list[dict], rows: list[list]) -> str:
+    """Claim check: each listed column's non-null count, and the range of
+    the numeric ones, match the index."""
+    conds = []
+    for row in rows:
+        k = row[0].strip("`")
+        col = sql_ident(k)
+        conds.append(f"count({col}) <> {row[2]}")
+        vals = [v for it in items if (v := it["properties"].get(k)) is not None]
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+            conds.append(f"min({col}) <> {min(vals)!r} OR max({col}) <> {max(vals)!r}")
+    return (f"<!-- claim check: the property table above\n"
+            f"SELECT count(*) FROM read_parquet('{items_url(cid)}')\n"
+            f"HAVING {' OR '.join(conds)}\n-->")
 
 
 def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
@@ -583,7 +599,8 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
     if props:
         lines += ["## Item properties to filter on", "",
                   "Columns of `items.parquet`, from Planet's STAC:", "",
-                  table(["Column", "Values", "Items"], props), ""]
+                  table(["Column", "Values", "Items"], props), "",
+                  property_claim(cid, items, props), ""]
     lines += ["## Coordinate reference systems", ""]
     stated = {k: n for k, n in crs.items() if k != "not stated in the STAC"}
     if stated:
@@ -617,6 +634,11 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
                   f"WHERE c NOT IN (SELECT DISTINCT \"proj:code\" FROM read_parquet('{url}'))\n-->", ""]
     if LIMITS.get(cid):
         lines += ["## Quirks", ""] + [f"- {x}" for x in LIMITS[cid]] + [""]
+    if cid == "sn7-train-source":
+        lines += ["<!-- claim check: every training image item has its label item\n"
+                  f"SELECT s.id FROM read_parquet('{url}') s\n"
+                  f"ANTI JOIN read_parquet('{items_url('sn7-train-labels')}') l\n"
+                  "  ON replace(l.id, 'sn7_train_labels_', '') = replace(s.id, 'sn7_train_source_', '')\n-->", ""]
     if key:
         lines += ["## Recipe", "",
                   (f"Every `{key}` file, oldest first:"
