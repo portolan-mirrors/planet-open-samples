@@ -568,7 +568,7 @@ GROUP_INTRO = {
     "open-canada": (f"Planet's [Open Canada]({cfg.OPEN_CANADA_PAGE}) sample over "
                     "Fort McKay, Alberta: "
                     + plural(sum(1 for c in cfg.COLLECTIONS.values() if c["group"] == "open-canada"),
-                             "product").replace("1 product", "one product")
+                             "product")
                     + " over one area, from PlanetScope, SkySat and Tanager scenes "
                     "to soil water, land surface "
                     "temperature, crop biomass and forest carbon. One collection "

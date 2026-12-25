@@ -93,6 +93,12 @@ def file_digest(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
+def new_children() -> list[str]:
+    """Root children tools/fetch_upstream.py found and did not crawl."""
+    path = ROOT / "sources" / "new_children.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
 def probe(args) -> int:
     run([sys.executable, "tools/fetch_upstream.py"])
     state = load_state()
@@ -100,7 +106,11 @@ def probe(args) -> int:
     due = args.force or now != state.get("upstream")
     moved = [k for k in DIGEST_KEYS if now[k] != (state.get("upstream") or {}).get(k)]
     print(f"changed upstream: {', '.join(moved) or 'nothing'}")
-    output(due=str(due).lower())
+    # Every probe reports the unreviewed root children, whether or not the
+    # rest is due, so the notice repeats each week until a maintainer adds
+    # the child to COLLECTIONS or EXCLUDED, and no failed or skipped
+    # prepare can lose it.
+    output(due=str(due).lower(), notices=",".join(new_children()))
     return 0
 
 
@@ -133,10 +143,7 @@ def prepare(args) -> int:
     if not DIGEST.exists():
         run([py, "tools/fetch_upstream.py"])
     digest = upstream_digest()
-    # Reported first, so a later failure cannot lose the notice.
-    new_children = ROOT / "sources" / "new_children.json"
-    notices = json.loads(new_children.read_text()) if new_children.exists() else []
-    output(notices=",".join(notices))
+    notices = new_children()
     run([py, "tools/cog_check.py"])
     run([py, "tools/convert_cogs.py"])
     run([py, "tools/build.py"])

@@ -20,8 +20,12 @@ UPSTREAM_STAC = "https://www.planet.com/data/stac/"
 UPSTREAM_ROOT = UPSTREAM_STAC + "catalog.json"
 UPSTREAM_BROWSER = UPSTREAM_STAC + "browser/"
 # Children of Planet's root that this mirror does not carry, and why. The
-# fetch never reads below them; the build fails if Planet adds a child that
-# is in neither this list nor GROUPS, so a new sample is reviewed first.
+# fetch never reads below them. A root child that is neither here nor the
+# top directory of a COLLECTIONS source is reported (new_children.json)
+# and not read either; each weekly sync opens or updates an issue naming
+# it until a maintainer reviews its licence and adds it here or to
+# COLLECTIONS. An unmapped collection inside a mirrored sample still fails
+# the build.
 EXCLUDED = {
     "tanager-core-imagery/catalog.json": (
         "Planet Tanager Sample Products",

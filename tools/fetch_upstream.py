@@ -122,6 +122,11 @@ def crawl(workers: int, get=get) -> tuple[dict[str, bytes], list[str]]:
                         continue
                     child = urljoin(url, link["href"])
                     if path == "catalog.json":
+                        if not child.startswith(cfg.UPSTREAM_STAC):
+                            # A sample hosted elsewhere is new by definition.
+                            print(f"notice: Planet's root links {child}", flush=True)
+                            new_children.append(child)
+                            continue
                         cpath = rel_path(child)
                         if cpath not in cfg.EXCLUDED and cpath.split("/")[0] not in known:
                             print(f"notice: Planet's root lists a new child {cpath}", flush=True)

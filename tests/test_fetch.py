@@ -26,7 +26,8 @@ served = {
     "catalog.json": {"links": [
         {"rel": "child", "href": f"./{known}/catalog.json"},
         {"rel": "child", "href": f"./{excluded}"},
-        {"rel": "child", "href": "./brand-new/catalog.json"}]},
+        {"rel": "child", "href": "./brand-new/catalog.json"},
+        {"rel": "child", "href": "https://elsewhere.example.org/catalog.json"}]},
     f"{known}/catalog.json": {"links": [{"rel": "item", "href": "./a.json"}]},
     f"{known}/a.json": {"type": "Feature", "links": []},
     "brand-new/catalog.json": {"links": [{"rel": "item", "href": "./b.json"}]},
@@ -43,9 +44,9 @@ def get(url):
 
 
 docs, new = fetch_upstream.crawl(2, get=get)
-if new != ["brand-new/catalog.json"]:
+if new != ["brand-new/catalog.json", "https://elsewhere.example.org/catalog.json"]:
     errors.append(f"the new child is reported: {new}")
-if any("brand-new" in u for u in asked):
+if any("brand-new" in u or "elsewhere" in u for u in asked):
     errors.append("the new child was crawled")
 if any(excluded in u for u in asked):
     errors.append("the excluded child was read")

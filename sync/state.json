@@ -1,0 +1,146 @@
+{
+  "collections": {
+    "brandenburg-agriculture": {
+      "items": 1,
+      "items_digest": "d2e63e58c079ad3d966c8de36332d91a7b2de944eb55209a19db9223ce7beb26",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-arps": {
+      "items": 222,
+      "items_digest": "ed99d92ff97dbeb20b69035812b003e6db0f8d5c7d2b040a91627a404c14d540",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-crop-biomass": {
+      "items": 364,
+      "items_digest": "762678d10ebe172ab4e5ad717022003543737e046758bde774b9e8faebd24ab9",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-fc-diligence": {
+      "items": 3,
+      "items_digest": "4f837a1e5c1861bd890f458a7e93f98c55beb2583dbb0f91628f621030066172",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-fc-monitoring": {
+      "items": 8,
+      "items_digest": "870fbff4d6b9571f33a9334664140f6fbaba8c8d715d1647d7e7c00919ee6f80",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-lst": {
+      "items": 4200,
+      "items_digest": "0c552b95cac1346e66c2d64b7559fb193d4e491e43907d98218f5e311e5e7efe",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-psscene": {
+      "items": 11,
+      "items_digest": "c69b209ab722b790c8899b6485f9025906631c4ac6d097b7442f6ca94595f9f8",
+      "source_updated": "2025-08-02T04:06:15Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-skysat": {
+      "items": 7,
+      "items_digest": "91b685eefb93bbe2ce595f005818be3fa97298bbffbbec1198eb30a644aeedef",
+      "source_updated": "2025-03-21T04:14:12Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-swc": {
+      "items": 2100,
+      "items_digest": "82f341cfb21c486cefa0271af17cf8bf1f52bb72e021f547ee66aa7dafcc1427",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "ft-mckay-tanager": {
+      "items": 2,
+      "items_digest": "3ea5da1d09b9316fbe710843bf2742cd487627f54f2c2bb31753a35fe03c2a0b",
+      "source_updated": "2025-08-09T22:05:04Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "fusion-nebraska-2021": {
+      "items": 365,
+      "items_digest": "204768d691739f30a9643b457fa3620e945b3b21db16ff7d70040e8de14988ad",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "panama-bloom": {
+      "items": 2,
+      "items_digest": "604d7d782271b19a8d6fa230ea43396a99d0fd5b4f8d9ddb691f02d21590ef3c",
+      "source_updated": "2022-10-26T08:24:14Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "pembamoto-regreening": {
+      "items": 2,
+      "items_digest": "7214a0452b0d3c88683641d43cd870197c3fa9dda223537459b109a1a20e3a89",
+      "source_updated": "2023-01-02T04:38:03Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-angkor-wat": {
+      "items": 7,
+      "items_digest": "9d96e78596b050719d536177d7d19c8f048afa6843b2883af5bcb4848f801f3a",
+      "source_updated": "2020-12-14T09:36:43Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-cng-scenes": {
+      "items": 4,
+      "items_digest": "8331cc997b4de0d9e239e06eb32f5cca51f6a45c7b290f4be68655ba6e6a509f",
+      "source_updated": "2020-12-13T13:08:25Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-cocabamba": {
+      "items": 7,
+      "items_digest": "cf395ac4f31fd31a60f3229c49bf26634993c126567bce57472a36e892823078",
+      "source_updated": "2020-12-30T20:29:12Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-san-francisco": {
+      "items": 7,
+      "items_digest": "76c97bc7cc2c4db8258cd84a27ea0d6eed2818a9abe73a2959527c754e6b8f01",
+      "source_updated": "2021-01-01T23:59:43Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-sp-crater": {
+      "items": 7,
+      "items_digest": "cc326c0fba7632a98d2db177bd48fbf1ea08f285f2a6ef7e2c752743e13163e0",
+      "source_updated": "2020-12-14T22:21:19Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "skysat-walvis-bay": {
+      "items": 4,
+      "items_digest": "63891a0c42f4e8a1ab36c957e847569e3b41f95d4ac8190844c30ebef83fc96e",
+      "source_updated": "2020-12-11T20:22:52Z",
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "sn7-test-source": {
+      "items": 466,
+      "items_digest": "75eb74b2be055d1acea757c173759cd5ec8679cef03220f0075ca63b1179545a",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "sn7-train-labels": {
+      "items": 1423,
+      "items_digest": "3d4ffd47820527d58ed3439e7f65ffd15485d969434870b822492c4eda2a47e2",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    },
+    "sn7-train-source": {
+      "items": 1423,
+      "items_digest": "2bf84166b23ac69545099a85366e75b2345304bf762719f790ffa2ea8ccf3093",
+      "source_updated": null,
+      "updated": "2026-12-25T05:58:07Z"
+    }
+  },
+  "tables": {
+    "assets.parquet": "c3ce778b2019f5b138f5d9cb3064928ef9c7f72600f9a031a4980b71d92f4d0b",
+    "cogs.parquet": "d0f76ca53f08a2559b1f1cafe6f8842d07f3e540b21e630c0d4eb7c0c6df2b88",
+    "converted.parquet": "c1a605a76e16a9cb9cff662c3d3db93c7f8f2081f77df3d02be7acc243f8b3b4"
+  },
+  "upstream": {
+    "assets": "a4d2c3dd95f5a667939e983ee98ee4f56f400ea560706fff1210849bd168d648",
+    "sn7_listing": "321d532a9d909e0da5aa18650662c06a154445b591f6afd5e864743a2f7b551a",
+    "stac": "a4854e4183a624fbe6a7a189d3c99543c8d522ab0a7f1e0ed585ed1b103627c8"
+  }
+}

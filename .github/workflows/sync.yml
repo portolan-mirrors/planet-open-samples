@@ -51,7 +51,7 @@ jobs:
     outputs:
       changed: ${{ steps.prepare.outputs.changed }}
       state_changed: ${{ steps.prepare.outputs.state_changed }}
-      notices: ${{ steps.prepare.outputs.notices }}
+      notices: ${{ steps.probe.outputs.notices }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -219,17 +219,22 @@ jobs:
           FAILED: ${{ needs.sync.result == 'failure' || needs.verify.result == 'failure' || needs.commit.result == 'failure' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # The two conditions are reported independently: a failed run
+          # that also found a new sample opens or updates both issues.
+          report() {  # title body
+            number=$(gh issue list -R "$REPO" --state open --search "in:title \"$1\"" \
+              --json number,title --jq "map(select(.title == \"$1\")) | .[0].number // empty")
+            if [ -n "$number" ]; then
+              gh issue comment "$number" -R "$REPO" --body "$2"
+            else
+              gh issue create -R "$REPO" --title "$1" --body "$2"
+            fi
+          }
           if [ "$FAILED" = "true" ]; then
-            title="Scheduled sync failed"
-            body="The scheduled sync failed: $RUN_URL. Nothing after the failed step ran. See README.md, \"How this mirror stays current\"."
-          else
-            title="Upstream lists a sample this mirror does not carry"
-            body="Planet's STAC root lists $NOTICES, which this mirror neither mirrors nor excludes. Review its licence, then add it to COLLECTIONS or EXCLUDED in tools/site_config.py. Run: $RUN_URL"
+            report "Scheduled sync failed" \
+              "The scheduled sync failed: $RUN_URL. Nothing after the failed step ran. See README.md, \"How this mirror stays current\"."
           fi
-          number=$(gh issue list -R "$REPO" --state open --search "in:title \"$title\"" \
-            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          if [ -n "$number" ]; then
-            gh issue comment "$number" -R "$REPO" --body "$body"
-          else
-            gh issue create -R "$REPO" --title "$title" --body "$body"
+          if [ -n "$NOTICES" ]; then
+            report "Upstream lists a sample this mirror does not carry" \
+              "Planet's STAC root lists $NOTICES, which this mirror neither mirrors nor excludes. Review its licence, then add it to COLLECTIONS or EXCLUDED in tools/site_config.py. Run: $RUN_URL"
           fi
