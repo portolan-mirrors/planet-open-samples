@@ -1,0 +1,235 @@
+name: Sync
+
+# Keep the mirror current with Planet's open STAC (automated-catalog-updates
+# skill). Planet states no update schedule; the samples change rarely (a new
+# Open Canada product or a corrected item), so the job runs weekly.
+#
+# The probe reads Planet's STAC (about 10,700 small JSON documents), HEADs
+# each linked file outside SpaceNet's bucket and lists the SpaceNet 7 prefix:
+# no data file is downloaded. Its three digests are compared with
+# sync/state.json, and most runs stop there. When one moved, tools/sync.py
+# prepare checks and converts only new or replaced GeoTIFFs, rebuilds, and
+# finds the collections whose items changed. The job then gates the build,
+# signs in with the org OIDC role, uploads any new COG copies, then the
+# catalog (only changed bytes). A job without credentials runs the
+# documented queries against the bucket, and another commits
+# sync/state.json to main. See README.md, "How this mirror stays current".
+
+on:
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild and republish even when nothing changed upstream"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Rebuild and report the changed collections; publish nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One writer at a time, shared with nothing else that writes the bucket.
+concurrency:
+  group: catalog-write
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Only main publishes, and the commit job pushes to main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The probe alone is a few minutes; a new SpaceNet-sized batch of
+    # GeoTIFFs to convert is the long case.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+      state_changed: ${{ steps.prepare.outputs.state_changed }}
+      notices: ${{ steps.prepare.outputs.notices }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the probe
+        run: python -m pip install 'pyarrow>=17'
+
+      - name: Probe Planet's STAC and the linked files
+        id: probe
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=()
+          [ "$FORCE" = "true" ] && args+=(--force)
+          python3 tools/sync.py probe "${args[@]}"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: steps.probe.outputs.due == 'true'
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      # The same tools as ci.yml. Keep the two in step.
+      - name: Install the build tools and validators
+        if: steps.probe.outputs.due == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q tippecanoe gdal-bin python3-gdal
+          python -m pip install -r requirements.txt
+          npm install --global stac-node-validator@2.0.0
+
+      - name: Rebuild
+        id: prepare
+        if: steps.probe.outputs.due == 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=()
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          [ "$FORCE" = "true" ] && [ "$DRY_RUN" != "true" ] && args+=(--publish)
+          python3 tools/sync.py prepare "${args[@]}"
+          cat build/sync-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Catalog gates
+        if: steps.prepare.outputs.changed == 'true'
+        env:
+          CI_LIGHT: "1"
+        run: python3 tests/run_all.py
+
+      # Saved before any bucket write, so a run that fails after it
+      # published still leaves the state it published from.
+      - name: Keep the prepared state
+        if: steps.prepare.outputs.state_changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sync-state
+          path: sync/state.json
+          retention-days: 30
+
+      # Requested after the build and the gates, so the token covers only
+      # the uploads. The role trusts every portolan-mirrors repository.
+      - name: Assume the Source Cooperative write role
+        if: steps.prepare.outputs.changed == 'true'
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::939788573396:role/source-coop-portolan-mirrors
+          role-session-name: ${{ github.event.repository.name }}-${{ github.run_id }}
+          aws-region: us-west-2
+
+      # Data before metadata: an item never links a COG copy that is not
+      # there yet. Both scripts upload only what differs, and never delete.
+      - name: Upload new COG copies
+        if: steps.prepare.outputs.changed == 'true' && hashFiles('staging/data/**') != ''
+        run: python3 tools/upload_data.py --confirm
+
+      - name: Publish
+        if: steps.prepare.outputs.changed == 'true'
+        run: python3 tools/publish.py --confirm
+
+  # The documented queries run in their own job, with no cloud credentials:
+  # the docs quote upstream text, and a query must never run where it could
+  # use the write role.
+  verify:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Run the documented queries against the bucket
+        run: |
+          python -m pip install 'duckdb>=1.1'
+          python3 tests/test_queries.py --live
+
+  # Git records every state. This job holds the only repository write
+  # token, and no cloud credentials. If it fails after a publish, the bucket is ahead of git:
+  # README.md says how to recover from the run's sync-state artifact.
+  commit:
+    needs: [sync, verify]
+    # After a publish, only once the documented queries passed against it.
+    # A run that published nothing (only the listing digest moved) skips
+    # verify and still commits.
+    if: >-
+      always() && needs.sync.result == 'success'
+      && needs.sync.outputs.state_changed == 'true'
+      && (needs.verify.result == 'success' || needs.verify.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sync-state
+          path: synced
+
+      - name: Commit sync/state.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p sync
+          cp synced/state.json sync/state.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sync/state.json
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -m "chore(sync): record the upstream state" -m "Published by $RUN_URL"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git pull --rebase "$remote" main
+          git push "$remote" HEAD:main
+
+  # A failed run, or an upstream collection this mirror does not carry yet,
+  # opens one issue, or comments on the open one.
+  report:
+    needs: [sync, verify, commit]
+    if: always() && (needs.sync.result == 'failure' || needs.verify.result == 'failure' || needs.commit.result == 'failure' || needs.sync.outputs.notices != '')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the sync issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NOTICES: ${{ needs.sync.outputs.notices }}
+          FAILED: ${{ needs.sync.result == 'failure' || needs.verify.result == 'failure' || needs.commit.result == 'failure' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$FAILED" = "true" ]; then
+            title="Scheduled sync failed"
+            body="The scheduled sync failed: $RUN_URL. Nothing after the failed step ran. See README.md, \"How this mirror stays current\"."
+          else
+            title="Upstream lists a sample this mirror does not carry"
+            body="Planet's STAC root lists $NOTICES, which this mirror neither mirrors nor excludes. Review its licence, then add it to COLLECTIONS or EXCLUDED in tools/site_config.py. Run: $RUN_URL"
+          fi
+          number=$(gh issue list -R "$REPO" --state open --search "in:title \"$title\"" \
+            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$REPO" --body "$body"
+          else
+            gh issue create -R "$REPO" --title "$title" --body "$body"
+          fi

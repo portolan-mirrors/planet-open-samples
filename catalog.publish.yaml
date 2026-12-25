@@ -1,33 +1,40 @@
 # What publishes, and where.
 #
-# Everything under publish_dir is synced 1:1 to write_prefix. Data files are
-# never placed under publish_dir, so they cannot be published by accident.
+# Everything under publish_dir is synced 1:1 to write_prefix. Planet's and
+# SpaceNet's files are never placed under publish_dir: they stay on their
+# hosts and the catalog links to them in place.
 #
-# TODO(setup): replace the three sentinel values below. tools/publish.py
-# refuses to upload while any of them is unchanged.
+# This repository publishes build/catalog/, which tools/build.py generates
+# from catalog/ (tracked metadata and docs) and Planet's STAC. The derived
+# files in build/catalog/ (items.parquet, footprints.pmtiles, overviews,
+# styles, the asset tables) are small and publish with the metadata.
 
-# The S3 URI uploads are written to. Copy it from your storage provider.
-write_prefix: s3://EXAMPLE-BUCKET/EXAMPLE-PREFIX
+# The S3 URI uploads are written to: the real bucket behind Source
+# Cooperative. CI reaches it with the org-wide OIDC role
+# (arn:aws:iam::939788573396:role/source-coop-portolan-mirrors) and the
+# default AWS endpoint. A maintainer publishes by hand through the
+# data.source.coop gateway instead, with the source-coop-proxy profile below:
+# set PUBLISH_WRITE_PREFIX to s3://portolan-mirrors/planet-open-samples and
+# PUBLISH_ENDPOINT_URL to https://data.source.coop (README.md). Both doors
+# reach the same bytes.
+write_prefix: s3://us-west-2.opendata.source.coop/portolan-mirrors/planet-open-samples
 
 # The public base URL that serves write_prefix. Every href in the catalog is
 # built from this, so it goes in the STAC JSON and write_prefix does not.
-public_base: https://example.invalid/EXAMPLE-PREFIX
+public_base: https://data.source.coop/portolan-mirrors/planet-open-samples
 
 region: us-west-2
 
-# The named AWS profile the publisher uses. Optional. Leave it commented out
-# to use the default boto3 session. Source Cooperative issues per-account
-# credentials, so set the profile name you stored them under.
-# profile: my-source-coop-profile
+# The AWS profile for a publish by hand: its credential_process is
+# `source-coop creds`. Ignored in CI, where the OIDC role's keys are in the
+# environment (tools/publish.py).
+profile: source-coop-proxy
 
 # The directory that IS the published catalog, synced 1:1 to write_prefix.
-# Nothing outside it is ever uploaded.
-publish_dir: catalog
+# Nothing outside it is ever uploaded by tools/publish.py.
+publish_dir: build/catalog
 
-# The staging directory that holds data files, read by tools/upload_data.py.
-# Optional. Leave it commented out if you stage no data. tools/publish.py
-# never reads this key, so setting it does not widen the publish boundary.
-# Data files are too large for git, so keep this directory out of the
-# repository or ignored by it. Only the suffixes in PUBLISHABLE_SUFFIXES
-# upload. See the allow-list in tools/upload_data.py.
-# data_dir: ../catalog-staging
+# The COG copies of upstream GeoTIFFs that are not COGs, written by
+# tools/convert_cogs.py to staging/data/cog/ and uploaded by
+# tools/upload_data.py to data/cog/. Ignored by git (staging/*/data/).
+data_dir: staging

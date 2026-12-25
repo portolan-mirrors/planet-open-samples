@@ -105,7 +105,9 @@ def load_config(path: Path = CONFIG) -> dict[str, str]:
     nesting to it.
 
     ``write_prefix``, ``public_base`` and ``publish_dir`` are required.
-    ``region`` and ``profile`` are optional scalars and may be absent or empty.
+    ``region``, ``profile`` and ``endpoint_url`` are optional scalars and may
+    be absent or empty. ``endpoint_url`` targets an S3-compatible host such
+    as Source Cooperative, which does not serve from AWS S3.
     """
     config: dict[str, str] = {}
     for line in path.read_text().splitlines():
@@ -114,6 +116,16 @@ def load_config(path: Path = CONFIG) -> dict[str, str]:
             continue
         key, value = line.split(":", 1)
         config[key.strip()] = value.strip().strip("'\"")
+    # A maintainer publishing by hand with source-coop CLI credentials writes
+    # through the data.source.coop gateway, where the bucket is the account
+    # (s3://portolan-mirrors/<product>). CI writes to the real bucket with
+    # the org OIDC role. These two variables select the gateway without an
+    # edit to this file. They change where bytes go, never which files go.
+    import os
+    for env, key in (("PUBLISH_WRITE_PREFIX", "write_prefix"),
+                     ("PUBLISH_ENDPOINT_URL", "endpoint_url")):
+        if os.environ.get(env):
+            config[key] = os.environ[env]
     missing = {"write_prefix", "public_base", "publish_dir"} - config.keys()
     if missing:
         sys.exit(f"{path.name} is missing: {', '.join(sorted(missing))}")
@@ -175,7 +187,9 @@ def collect_uploads(config: dict[str, str], root: Path = ROOT) -> list[Upload]:
         if not is_publishable(rel):
             continue
         key = f"{prefix}/{rel.as_posix()}" if prefix else rel.as_posix()
-        uploads.append(Upload(path, key, content_type_for(path)))
+        # By the path inside publish_dir, so a checkout under a directory
+        # named styles does not make every JSON a style.
+        uploads.append(Upload(path, key, content_type_for(rel)))
     return uploads
 
 
@@ -214,10 +228,100 @@ def aws_session(config: dict[str, str]):
     """
     import boto3
 
+    # In CI there is no named profile: credentials arrive as environment
+    # variables. Honour the configured profile only when it exists locally.
+    import os
+    profile = config.get("profile") or None
+    if os.environ.get("AWS_ACCESS_KEY_ID"):
+        profile = None
     return boto3.Session(
-        profile_name=config.get("profile") or None,
+        profile_name=profile,
         region_name=config.get("region") or None,
     )
+
+
+# Source Cooperative sits behind a CDN that answers 524 when its origin takes
+# too long on an UploadPart. botocore's standard retry mode covers 500, 502,
+# 503 and 504 but not 524, so a part that times out fails the whole file. Both
+# 2022 and 2023 died this way after their data had already been rebuilt.
+RETRY_STATUS = {500, 502, 503, 504, 520, 522, 524}
+# A dropped connection carries no HTTP status at all, so a status-only rule
+# never retries it. A 1.3 GB archive is twenty-odd parts, and losing any one of
+# them failed the whole file: "Could not connect to the endpoint URL ...
+# partNumber=7". Matched by class name to avoid importing botocore here, which
+# the dry-run and test paths deliberately run without.
+RETRY_EXCEPTIONS = {
+    "EndpointConnectionError", "ConnectionClosedError", "ConnectTimeoutError",
+    "ReadTimeoutError", "ConnectionError", "IncompleteReadError",
+    "ResponseStreamingError", "RemoteDisconnected", "ProtocolError",
+}
+UPLOAD_ATTEMPTS = 6
+
+
+def client_config():
+    """botocore retry and timeout settings, or None when botocore is absent.
+
+    Returning None rather than raising keeps the dry-run and test paths, which
+    never touch AWS, working without boto3 installed.
+    """
+    try:
+        from botocore.config import Config
+    except ImportError:
+        return None
+    return Config(retries={"max_attempts": 10, "mode": "standard"},
+                  read_timeout=180, connect_timeout=30)
+
+
+def transfer_config():
+    """Multipart settings, or None when boto3 is absent.
+
+    Larger parts mean fewer requests and so fewer chances to hit a timeout: a
+    460 MB file is 58 parts at the 8 MB default and 8 parts at 64 MB.
+    """
+    try:
+        from boto3.s3.transfer import TransferConfig
+    except ImportError:
+        return None
+    return TransferConfig(multipart_threshold=64 * 1024 * 1024,
+                          multipart_chunksize=64 * 1024 * 1024,
+                          max_concurrency=4, use_threads=True)
+
+
+def s3_client(session, config: dict[str, str]):
+    """An S3 client honoring ``endpoint_url`` when the config sets one.
+
+    Source Cooperative serves S3 at its own host, so a client built without
+    the endpoint silently talks to AWS instead.
+    """
+    kwargs = {}
+    endpoint = config.get("endpoint_url") or None
+    if endpoint:
+        kwargs["endpoint_url"] = endpoint
+    cfg = client_config()
+    if cfg is not None:
+        kwargs["config"] = cfg
+    return session.client("s3", **kwargs)
+
+
+def status_of(exc) -> int | None:
+    meta = getattr(exc, "response", None) or {}
+    return (meta.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+
+
+def is_transient(exc) -> bool:
+    """Worth another attempt: a gateway status, or a lost connection.
+
+    boto3's upload_file wraps a ClientError in S3UploadFailedError, so the
+    status sits on a cause in the chain. Walk the chain."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if status_of(exc) in RETRY_STATUS:
+            return True
+        if any(t.__name__ in RETRY_EXCEPTIONS for t in type(exc).__mro__):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def remote_index(
@@ -225,7 +329,7 @@ def remote_index(
 ) -> dict[str, tuple[int, str]]:
     """Size and ETag for every object under the prefix, or {} when unreadable."""
     try:
-        client = aws_session(config).client("s3")
+        client = s3_client(aws_session(config), config)
         index = {}
         paginator = client.get_paginator("list_objects_v2")
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
@@ -241,7 +345,7 @@ def remote_index(
         return {}
 
 
-def upload_all(session, bucket: str, uploads: list[Upload]) -> list[str]:
+def upload_all(session, bucket: str, uploads: list[Upload], config: dict[str, str] | None = None) -> list[str]:
     """Upload every object on a bounded pool. Returns the keys that failed.
 
     Every upload is attempted. One failure does not cancel the rest, so the
@@ -259,16 +363,33 @@ def upload_all(session, bucket: str, uploads: list[Upload]) -> list[str]:
         if existing is not None:
             return existing
         with new_client:
-            thread_state.client = session.client("s3")
+            thread_state.client = s3_client(session, config or {})
         return thread_state.client
 
+    xfer = transfer_config()
+
     def put(upload: Upload) -> None:
-        client().upload_file(
-            str(upload.local),
-            bucket,
-            upload.key,
-            ExtraArgs={"ContentType": upload.content_type},
-        )
+        # Retry the whole file on a gateway-class failure. Uploading a part
+        # twice is safe: multipart parts are addressed by number, so a repeat
+        # replaces rather than appends.
+        import time
+
+        extra = {"ExtraArgs": {"ContentType": upload.content_type}}
+        if xfer is not None:
+            extra["Config"] = xfer
+        for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+            try:
+                client().upload_file(
+                    str(upload.local), bucket, upload.key, **extra)
+                return
+            except Exception as exc:  # noqa: BLE001 - retry decision below
+                if not is_transient(exc) or attempt == UPLOAD_ATTEMPTS:
+                    raise
+                wait = min(60, 2 ** attempt)
+                why = status_of(exc) or type(exc).__name__
+                print(f"  retry {upload.key} after {why} "
+                      f"({attempt}/{UPLOAD_ATTEMPTS - 1}, {wait}s)")
+                time.sleep(wait)
 
     failures: list[str] = []
     done = 0
@@ -287,6 +408,28 @@ def upload_all(session, bucket: str, uploads: list[Upload]) -> list[str]:
             if done % PROGRESS_EVERY == 0 or done == total:
                 print(f"  {done}/{total} done", flush=True)
     return failures
+
+
+LINKING = ("catalog.json", "collection.json")
+
+
+def stages(uploads: list[Upload], prefix: str = "") -> list[list[Upload]]:
+    """The upload order: everything that a document points at before the
+    document. Style JSON is collection asset data (checksummed), not
+    metadata. Collections and catalogs go by depth, deepest first."""
+    def is_doc(u: Upload) -> bool:
+        rel = Path(u.key.removeprefix(prefix))
+        is_style = rel.name.endswith(".style.json") or "styles" in rel.parent.parts
+        return rel.suffix in (".json", ".md") and not is_style
+
+    data = [u for u in uploads if not is_doc(u)]
+    leaves = [u for u in uploads if is_doc(u) and u.local.name not in LINKING]
+    linking: dict[int, list[Upload]] = {}
+    for u in uploads:
+        if is_doc(u) and u.local.name in LINKING:
+            linking.setdefault(len(u.key.split("/")), []).append(u)
+    out = [data, leaves] + [linking[d] for d in sorted(linking, reverse=True)]
+    return [s for s in out if s]
 
 
 def main() -> int:
@@ -311,7 +454,7 @@ def main() -> int:
         print("catalog.publish.yaml still carries template values:")
         for value in stale:
             print(f"  {value}")
-        print("\nEdit write_prefix and public_base, then see SETUP.md.")
+        print("\nEdit write_prefix and public_base, then see README.md.")
         return 1
 
     bucket, prefix = split_s3_uri(config["write_prefix"])
@@ -351,7 +494,18 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - stop before any upload
         sys.exit(f"cannot build an AWS session: {exc}")
 
-    failed = upload_all(session, bucket, changed)
+    # Upload in stages, each only after the one before it succeeded, so a
+    # reader never gets a document whose links or checksums name bytes not
+    # yet uploaded: the data, images and styles first, then the items and
+    # docs, then the collections and catalogs from the deepest up to the
+    # root.
+    failed = []
+    for n, stage in enumerate(stages(changed, f"{prefix}/" if prefix else "")):
+        failed = upload_all(session, bucket, stage, config)
+        if failed:
+            print(f"{len(failed)} upload(s) failed in stage {n + 1}; the later "
+                  "stages were not uploaded", file=sys.stderr)
+            break
     if failed:
         print(f"\n{len(failed)} of {len(changed)} file(s) failed:",
               file=sys.stderr)

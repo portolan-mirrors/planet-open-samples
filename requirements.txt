@@ -1,0 +1,9 @@
+# The fetch, build, index, check and sync tools. tests/ and tools/build.py
+# need only the standard library.
+boto3>=1.35
+pyarrow>=17
+duckdb>=1.1
+stac-geoparquet>=0.6
+rio-cogeo>=5
+pmtiles>=3.4
+rashid>=0.5.2,<0.6.0
