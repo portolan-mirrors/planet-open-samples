@@ -291,6 +291,8 @@ def data_key(items: list[dict]) -> str | None:
     drawn = cfg.COLLECTIONS.get(cid, {}).get("overview")
     if drawn and all(drawn in it["assets"] for it in items):
         return drawn
+    if (cog := cog_key(items)):
+        return cog
     counts = Counter()
     for it in items:
         for k, a in it["assets"].items():
@@ -485,6 +487,7 @@ def rasterio_recipe(cid: str, key: str) -> list[str]:
             "import duckdb, rasterio",
             "href = duckdb.sql(\"\"\"",
             f"  SELECT assets.{sql_ident(key)}.href FROM read_parquet('{items_url(cid)}')",
+            f"  WHERE assets.{sql_ident(key)}.href IS NOT NULL",
             "  ORDER BY id LIMIT 1\"\"\").fetchall()[0][0]",
             "with rasterio.open(href) as src:",
             "    level = src.overviews(1)[-1] if src.overviews(1) else 1",
@@ -505,10 +508,20 @@ def point_recipe(cid: str, items: list[dict]) -> list[str]:
 
 
 def cog_key(items: list[dict]) -> str | None:
-    key = data_key(items)
-    if key and key in items[0]["assets"] and items[0]["assets"][key].get("type") == cfg.COG_TYPE:
-        return key
-    return None
+    """The COG asset key with the `data` role that most items carry (not a
+    `-source` file), imagery first; None when the collection has no COG."""
+    counts = Counter(k for it in items for k, a in it["assets"].items()
+                     if "data" in a.get("roles", []) and a.get("type") == cfg.COG_TYPE
+                     and not k.endswith("-source"))
+    if not counts:
+        return None
+    best = max(counts.values())
+    prefer = sorted(k for k, n in counts.items() if n == best)
+    for want in ("visual", "mosaic", "sr", "ortho-rgb"):
+        for k in prefer:
+            if want in k:
+                return k
+    return prefer[0]
 
 
 def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
@@ -539,13 +552,15 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
                   + ", from `proj:code`; reproject before you overlay pixels from two zones.", ""]
     missing = crs.get("not stated in the STAC", 0)
     if missing:
-        types = {a.get("type") for it in items for a in it["assets"].values()
+        bare = [it for it in items if "not stated in the STAC" in crs_counts([it])]
+        bare_cog = cog_key(bare)
+        types = {a.get("type") for it in bare for a in it["assets"].values()
                  if "data" in a.get("roles", [])}
-        if cog and guide:
+        if bare_cog and guide:
             how = (f"each COG holds its CRS. The rasterio recipe in the {guide} prints it: "
-                   f"run it with this collection's `items.parquet` URL and `{cog}` in place "
+                   f"run it with this collection's `items.parquet` URL and `{bare_cog}` in place "
                    "of its URL and key.")
-        elif cog:
+        elif bare_cog:
             how = "each COG holds its CRS; the rasterio recipe below prints it."
         elif types <= {"application/geo+json"}:
             how = "the data are GeoJSON, in longitude and latitude (WGS 84)."
@@ -564,10 +579,15 @@ def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
         lines += ["## Quirks", ""] + [f"- {x}" for x in LIMITS[cid]] + [""]
     if key:
         lines += ["## Recipe", "",
-                  f"The `{key}` file of every item, oldest first, with its size:", "", "```sql",
+                  (f"The `{key}` file of every item, oldest first, with its size:"
+                   if all(key in it["assets"] for it in items) else
+                   f"The `{key}` file of each item that has one, oldest first, with its size:"), "", "```sql",
                   f"SELECT id, {sql_time(items)} AS acquired, assets.{sql_ident(key)}.href AS href,",
                   f"       assets.{sql_ident(key)}.\"file:size\" AS bytes",
-                  f"FROM read_parquet('{url}')", "ORDER BY acquired;", "```", ""]
+                  f"FROM read_parquet('{url}')",
+                  *([] if all(key in it["assets"] for it in items)
+                    else [f"WHERE assets.{sql_ident(key)}.href IS NOT NULL"]),
+                  "ORDER BY acquired;", "```", ""]
     if not guide:
         # No group guide holds the shared recipes for this collection.
         lines += ["Items whose footprint contains a point (here a point inside "
