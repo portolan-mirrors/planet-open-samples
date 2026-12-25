@@ -285,7 +285,12 @@ def crs_counts(items: list[dict]) -> Counter:
 
 
 def data_key(items: list[dict]) -> str | None:
-    """The asset key that most items carry with the `data` role, imagery first."""
+    """The asset key that most items carry with the `data` role: the one the
+    collection's overview draws if every item has it, else imagery first."""
+    cid = items[0].get("collection") if items else None
+    drawn = cfg.COLLECTIONS.get(cid, {}).get("overview")
+    if drawn and all(drawn in it["assets"] for it in items):
+        return drawn
     counts = Counter()
     for it in items:
         for k, a in it["assets"].items():
@@ -474,53 +479,82 @@ def collection_readme(cid: str, coll: dict, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
-    if cfg.single_file(cid):
-        return single_file_agents(cid, coll)
-    url = items_url(cid)
-    crs = crs_counts(items)
-    key = data_key(items)
-    lines = [f"# Agent guide: {coll['title']}", "",
-             f"Columns, hosts and quirks shared by every collection: "
-             f"[catalog agent guide]({cfg.source_url('AGENTS.md')}).", "",
-             "## Coordinate reference systems", "",
-             "The item geometry and bbox are WGS 84 longitude and latitude. The "
-             "rasters are in the CRS below (from `proj:code` where Planet gives "
-             "one); read it from the file before you overlay pixels:", "",
-             ", ".join(f"{k}: {plural(n, 'item')}" for k, n in sorted(crs.items())) + ".", ""]
-    epsg = sorted(k for k in crs if k.startswith("EPSG:"))
-    if epsg:
-        lines += ["<!-- claim check: the CRS codes above appear in the index\n"
-                  "SELECT c FROM (VALUES " + ", ".join(f"({sql_str(k)})" for k in epsg) + ") v(c)\n"
-                  f"WHERE c NOT IN (SELECT DISTINCT \"proj:code\" FROM read_parquet('{url}'))\n-->", ""] \
-            if any("proj:code" in it["properties"] for it in items) else []
-    lines += ["## Recipes", ""]
-    if key:
-        lines += [f"The `{key}` file of every item, oldest first:", "", "```sql",
-                  f"SELECT id, {sql_time(items)} AS acquired, assets.{sql_ident(key)}.href AS href,",
-                  f"       assets.{sql_ident(key)}.\"file:size\" AS bytes",
-                  f"FROM read_parquet('{url}')", "ORDER BY acquired;", "```", ""]
-    lines += ["Items whose footprint contains a point (here a point inside the "
-              "first item's footprint):", "", "```sql", "INSTALL spatial; LOAD spatial;"]
+def rasterio_recipe(cid: str, key: str) -> list[str]:
+    """Read a small overview of one COG of a collection, range requests only."""
+    return ["```python",
+            "import duckdb, rasterio",
+            "href = duckdb.sql(\"\"\"",
+            f"  SELECT assets.{sql_ident(key)}.href FROM read_parquet('{items_url(cid)}')",
+            "  ORDER BY id LIMIT 1\"\"\").fetchall()[0][0]",
+            "with rasterio.open(href) as src:",
+            "    level = src.overviews(1)[-1] if src.overviews(1) else 1",
+            "    data = src.read(1, out_shape=(src.height // level, src.width // level))",
+            "    print(src.crs, src.count, data.shape)", "```"]
+
+
+def point_recipe(cid: str, items: list[dict]) -> list[str]:
+    """Items whose footprint contains a point inside the first item's."""
     from shapely.geometry import shape
     first = min(items, key=lambda it: it["id"])
     pt = shape(first["geometry"]).representative_point()
-    lon, lat = pt.x, pt.y
-    lines += ["SELECT id, " + sql_time(items) + " AS acquired",
-              f"FROM read_parquet('{url}')",
-              f"WHERE ST_Contains(geometry, ST_Point({lon:.4f}, {lat:.4f}))",
-              "ORDER BY acquired;", "```", ""]
+    return ["```sql", "INSTALL spatial; LOAD spatial;",
+            "SELECT id, " + sql_time(items) + " AS acquired",
+            f"FROM read_parquet('{items_url(cid)}')",
+            f"WHERE ST_Contains(geometry, ST_Point({pt.x:.4f}, {pt.y:.4f}))",
+            "ORDER BY acquired;", "```"]
+
+
+def cog_key(items: list[dict]) -> str | None:
+    key = data_key(items)
     if key and key in items[0]["assets"] and items[0]["assets"][key].get("type") == cfg.COG_TYPE:
-        lines += ["Read a small overview of one file with rasterio (range requests, "
-                  "not the whole file):", "", "```python",
-                  "import duckdb, rasterio",
-                  "href = duckdb.sql(\"\"\"",
-                  f"  SELECT assets.{sql_ident(key)}.href FROM read_parquet('{url}')",
-                  "  ORDER BY id LIMIT 1\"\"\").fetchone()[0]",
-                  "with rasterio.open(href) as src:",
-                  "    level = src.overviews(1)[-1] if src.overviews(1) else 1",
-                  "    data = src.read(1, out_shape=(src.height // level, src.width // level))",
-                  "    print(src.crs, src.count, data.shape)", "```", ""]
+        return key
+    return None
+
+
+def collection_agents(cid: str, coll: dict, items: list[dict]) -> str:
+    """Only what differs by collection: the files, the CRS, the quirks and
+    one recipe. The recipes every collection shares are in the group's
+    agent guide, so these do not repeat across siblings."""
+    if cfg.single_file(cid):
+        return single_file_agents(cid, coll)
+    c = cfg.COLLECTIONS[cid]
+    url = items_url(cid)
+    crs = crs_counts(items)
+    key = data_key(items)
+    counts = asset_counts(items)
+    guide = (f"[{cfg.GROUPS[c['group']]['title']} agent guide]"
+             f"({cfg.source_url(c['group'] + '/AGENTS.md')})" if c["group"]
+             else f"[catalog agent guide]({cfg.source_url('AGENTS.md')})")
+    lines = [f"# Agent guide: {coll['title']}", "",
+             f"Recipes shared by the collections of this sample: {guide}. Columns and "
+             f"hosts: [catalog agent guide]({cfg.source_url('AGENTS.md')}).", "",
+             "## Files in each item", "",
+             table(["Asset key", "What it is", "Items"],
+                   [[f"`{k}`", asset_description(k), n] for k, _t, _m, n in counts]), "",
+             "## Coordinate reference systems", ""]
+    stated = {k: n for k, n in crs.items() if k != "not stated in the STAC"}
+    if stated:
+        lines += ["The item geometry and bbox are WGS 84. The rasters are in "
+                  + ", ".join(f"{k} ({plural(n, 'item')})" for k, n in sorted(stated.items()))
+                  + ", from `proj:code`; reproject before you overlay pixels from two zones.", ""]
+    missing = crs.get("not stated in the STAC", 0)
+    if missing:
+        lines += [f"Planet's STAC gives no `proj:code` for {plural(missing, 'item')}; "
+                  "the file holds its CRS (the rasterio recipe in the "
+                  f"{guide} prints it).", ""]
+    epsg = sorted(k for k in crs if k.startswith("EPSG:"))
+    if epsg and any("proj:code" in it["properties"] for it in items):
+        lines += ["<!-- claim check: the CRS codes above appear in the index\n"
+                  "SELECT c FROM (VALUES " + ", ".join(f"({sql_str(k)})" for k in epsg) + ") v(c)\n"
+                  f"WHERE c NOT IN (SELECT DISTINCT \"proj:code\" FROM read_parquet('{url}'))\n-->", ""]
+    if LIMITS.get(cid):
+        lines += ["## Quirks", ""] + [f"- {x}" for x in LIMITS[cid]] + [""]
+    if key:
+        lines += ["## Recipe", "",
+                  f"The `{key}` file of every item, oldest first, with its size:", "", "```sql",
+                  f"SELECT id, {sql_time(items)} AS acquired, assets.{sql_ident(key)}.href AS href,",
+                  f"       assets.{sql_ident(key)}.\"file:size\" AS bytes",
+                  f"FROM read_parquet('{url}')", "ORDER BY acquired;", "```", ""]
     lines += related(cid)
     return "\n".join(lines)
 
@@ -545,9 +579,8 @@ def related(cid: str) -> list[str]:
                 f"ANTI JOIN read_parquet('{items_url('sn7-train-source')}') s\n"
                 "  ON replace(l.id, 'sn7_train_labels_', '') = replace(s.id, 'sn7_train_source_', '')\n-->", ""]
     if sibs:
-        out += ["Same sample: " + ", ".join(
-            f"[{cfg.COLLECTIONS[s]['name']}]({cfg.source_url(cfg.collection_path(s) + '/README.md')})"
-            for s in sibs) + ".", ""]
+        out += [f"The {plural(len(sibs), 'other collection')} of this sample: "
+                f"[{cfg.GROUPS[g]['title']}]({cfg.source_url(g + '/README.md')}).", ""]
     else:
         out += [f"The other samples: [catalog README]({cfg.source_url('README.md')}).", ""]
     return out
@@ -624,20 +657,33 @@ def group_readme(gid: str, cat: dict, cids: list[str], built: dict[str, list[dic
 
 
 def group_agents(gid: str, cids: list[str], built: dict[str, list[dict]]) -> str:
-    t = sql_time([it for c in cfg.indexed(cids) for it in built[c]])
-    urls = ",\n  ".join(sql_str(items_url(c)) for c in cfg.indexed(cids))
-    return "\n".join([
+    idx = cfg.indexed(cids)
+    t = sql_time([it for c in idx for it in built[c]])
+    urls = ",\n  ".join(sql_str(items_url(c)) for c in idx)
+    lines = [
         f"# Agent guide: {cfg.GROUPS[gid]['title']}", "",
         f"Columns and quirks: [catalog agent guide]({cfg.source_url('AGENTS.md')}). "
-        "The collections of this group, read together:", "",
+        "Each collection's own guide lists its files, CRS and quirks. The "
+        "collections of this group, read together:", "",
         "```sql",
         "SELECT collection, count(*) AS items,",
         f"       min({t}) AS first, max({t}) AS last",
         f"FROM read_parquet([\n  {urls}\n], union_by_name = true)",
         "GROUP BY collection ORDER BY items DESC;", "```", ""]
-        + ([f"{', '.join(f'`{c}`' for c in cids if cfg.single_file(c))} is a single-file "
-            "collection: one COG as a collection asset, no items and no index."]
-           if any(cfg.single_file(c) for c in cids) else []) + [""])
+    first = idx[0]
+    lines += [f"Items whose footprint contains a point, here in `{first}` (swap the "
+              "URL for another collection; the point is inside its first item):", ""]
+    lines += point_recipe(first, built[first]) + [""]
+    cog = next(((c, k) for c in idx if (k := cog_key(built[c]))), None)
+    if cog:
+        lines += [f"Read a small overview of one file with rasterio, here the `{cog[1]}` "
+                  f"file of `{cog[0]}` (range requests, not the whole file; it prints "
+                  "the CRS the STAC may not state):", ""]
+        lines += rasterio_recipe(*cog) + [""]
+    if any(cfg.single_file(c) for c in cids):
+        lines += [f"{', '.join(f'`{c}`' for c in cids if cfg.single_file(c))} is a single-file "
+                  "collection: one COG as a collection asset, no items and no index.", ""]
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
