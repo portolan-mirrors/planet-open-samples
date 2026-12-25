@@ -187,9 +187,14 @@ def add_overview(cid: str, cdir: Path, coll: dict, items: list[dict]) -> bool:
         return False
     shutil.copy2(tif, cdir / "overview.tif")
     shutil.copy2(OVERVIEWS / f"{cid}.pmtiles", cdir / "overview.pmtiles")
-    # The sidecar, published, lets the next sync reuse this overview.
+    # The sidecar, published with the SHA-256 of both files, lets the next
+    # sync reuse this overview (tools/overviews.py, fetch_published).
     (OUT / "_sources" / "overviews").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(meta, OUT / "_sources" / "overviews" / f"{cid}.json")
+    sidecar = dict(info, sha256={
+        name: hashlib.sha256((cdir / name).read_bytes()).hexdigest()
+        for name in ("overview.tif", "overview.pmtiles")})
+    (OUT / "_sources" / "overviews" / f"{cid}.json").write_text(
+        json.dumps(sidecar, indent=2) + "\n")
     c = cfg.COLLECTIONS[cid]
     res = round(info["res_m"], 1)
     n = len(info["items"])

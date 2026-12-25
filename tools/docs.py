@@ -47,9 +47,10 @@ ASSET_TITLES = {
     "labels": "Building footprints",
 }
 
-# One sentence per asset key: what the file is. From Planet's asset titles
-# and band names in its STAC, and from reading the files (tools/probe_rasters.py
-# measures data type, bands, nodata and scale, which the collection READMEs list).
+# One sentence per asset key: what the file is. Written from Planet's asset
+# titles, band names and collection descriptions in its STAC, checked
+# against the band count, data type and band names of one file per asset
+# key, read once by hand with rasterio when this mirror was set up.
 ASSET_DESCRIPTIONS = {
     "visual:ortho_visual": "Orthorectified, colour-corrected RGB image for viewing, not for analysis.",
     "visual": "Orthorectified, colour-corrected RGB image for viewing (Planet: \"Visual Image with Color Correction\").",
@@ -565,8 +566,11 @@ GROUP_INTRO = {
                           "lab exercises, one collection per exercise. The licence "
                           "differs by exercise; each collection states its own."),
     "open-canada": (f"Planet's [Open Canada]({cfg.OPEN_CANADA_PAGE}) sample over "
-                    "Fort McKay, Alberta: eight products over one area, from "
-                    "PlanetScope and SkySat scenes to soil water, land surface "
+                    "Fort McKay, Alberta: "
+                    + plural(sum(1 for c in cfg.COLLECTIONS.values() if c["group"] == "open-canada"),
+                             "product").replace("1 product", "one product")
+                    + " over one area, from PlanetScope, SkySat and Tanager scenes "
+                    "to soil water, land surface "
                     "temperature, crop biomass and forest carbon. One collection "
                     "per product."),
     "spacenet-7": (f"The [SpaceNet 7]({cfg.SN7_PAGE}) Multi-Temporal Urban "

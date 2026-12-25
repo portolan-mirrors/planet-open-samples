@@ -8,7 +8,7 @@
 This repository builds a [Portolan](https://www.portolan-sdi.org/) catalog of
 the openly licensed samples in [Planet's STAC catalog](https://www.planet.com/data/stac/catalog.json)
 (portolan-data issue 170): Open SkySat collects and 3D sites, the Planet
-University lab scenes, a year of Planet Fusion over one Nebraska tile, eight
+University lab scenes, a year of Planet Fusion over one Nebraska tile, the
 Open Canada products over Fort McKay, and the SpaceNet 7 basemaps and
 building labels. It publishes to
 [Source Cooperative](https://source.coop/portolan-mirrors/planet-open-samples)
@@ -220,6 +220,15 @@ Locally:
 env -u AWS_PROFILE $PY tools/sync.py probe
 env -u AWS_PROFILE $PY tools/sync.py prepare --dry-run
 ```
+
+If the commit job fails after a publish, the bucket is ahead of git. The
+sync job saved the state it published from as the run's `sync-state`
+artifact (kept 30 days). Re-run the failed commit job, or download the
+artifact and commit its `state.json` as `sync/state.json` in a pull
+request; that is the one time the file is written by hand, and the bytes
+must be the artifact's. If the artifact has expired, run the workflow with
+`force`: it rebuilds, republishes only differing bytes, and records the
+state again.
 
 Things the sync does not do:
 

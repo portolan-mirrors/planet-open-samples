@@ -194,7 +194,7 @@ with tempfile.TemporaryDirectory() as tmp:
     session = FakeSession()
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(session, "a-bucket", batch)
+        failed = upload_all(session, "a-bucket", batch, {})
     check(failed == [], "no failures")
     check(
         {c[2] for c in session.calls} == {u.key for u in batch},
@@ -218,7 +218,7 @@ with tempfile.TemporaryDirectory() as tmp:
     session = FakeSession(fail_key="p/f7.json")
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(session, "a-bucket", batch)
+        failed = upload_all(session, "a-bucket", batch, {})
     check(failed == ["p/f7.json"], f"the failed key is named, got {failed}")
     check(len(session.calls) == len(batch) - 1, "one failure stops nothing")
     check("p/f7.json" in err.getvalue(), "the failed key goes to stderr")
@@ -354,7 +354,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sess = FlakySession(524, 2)
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(sess, "a-bucket", one)
+        failed = upload_all(sess, "a-bucket", one, {})
     check(failed == [], "a file that 524s twice still uploads")
     check(sess.log == ["p/r.json"], "the retried file is uploaded exactly once")
 
@@ -362,7 +362,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sess = FlakySession(403, 1)
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(sess, "a-bucket", one)
+        failed = upload_all(sess, "a-bucket", one, {})
     check(failed == ["p/r.json"], "403 fails immediately instead of retrying")
 
     # The real 2020 failure: the connection dropped on part 7 of a multipart
@@ -370,7 +370,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sess = FlakySession(EndpointConnectionError("could not connect"), 3)
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(sess, "a-bucket", one)
+        failed = upload_all(sess, "a-bucket", one, {})
     check(failed == [], "a dropped connection is retried, not fatal")
     check(sess.log == ["p/r.json"], "the file lands after reconnecting")
 
@@ -378,7 +378,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sess = FlakySession(524, UPLOAD_ATTEMPTS + 5)
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        failed = upload_all(sess, "a-bucket", one)
+        failed = upload_all(sess, "a-bucket", one, {})
     check(failed == ["p/r.json"], "a persistent 524 eventually gives up")
 
 # --- gateway override (this repository) --------------------------------------

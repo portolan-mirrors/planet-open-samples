@@ -9,7 +9,7 @@ What a reader gets here:
 - **Open SkySat**: 50 cm SkySat collects tasked for the [Cloud Native Geospatial Awards](https://medium.com/radiant-earth-insights/cloud-native-geospatial-sprint-awards-bounties-4f929727aa9c), four of them stereo sites with a digital surface model, a point cloud (COPC) and a true ortho made by [Geofox.ai](https://geofox.ai/).
 - **Planet University**: the PlanetScope and SkySat scenes behind three [Planet University](https://university.planet.com/) lab exercises.
 - **Planet Fusion**: 2021 of what Planet calls "a daily, cloud-free, surface reflectance product", at 3 m, for one 24 by 24 km UTM tile in Nebraska.
-- **Open Canada**: eight Planet products over Fort McKay, Alberta, from scenes to soil water content, land surface temperature, crop biomass and forest carbon.
+- **Open Canada**: Planet products over Fort McKay, Alberta, one collection each, from PlanetScope, SkySat and Tanager scenes to soil water content, land surface temperature, crop biomass and forest carbon.
 - **SpaceNet 7**: monthly Planet basemaps of what SpaceNet calls "~100 unique geographies", with building footprint labels for the training areas.
 
 @COUNTS@. The imagery stays in Planet's Google Cloud bucket and in SpaceNet's AWS bucket and is linked in place. The [agent guide](AGENTS.md) explains how to query it.

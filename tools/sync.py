@@ -133,14 +133,16 @@ def prepare(args) -> int:
     if not DIGEST.exists():
         run([py, "tools/fetch_upstream.py"])
     digest = upstream_digest()
+    # Reported first, so a later failure cannot lose the notice.
+    new_children = ROOT / "sources" / "new_children.json"
+    notices = json.loads(new_children.read_text()) if new_children.exists() else []
+    output(notices=",".join(notices))
     run([py, "tools/cog_check.py"])
     run([py, "tools/convert_cogs.py"])
     run([py, "tools/build.py"])
     changes = json.loads(CHANGES.read_text())
     built = json.loads(BUILD_REPORT.read_text())
-    new_children = ROOT / "sources" / "new_children.json"
     changed = sorted(c for c, v in changes.items() if v["changed"])
-    notices = json.loads(new_children.read_text()) if new_children.exists() else []
     report = {"changed": changed, "unchanged": sorted(set(changes) - set(changed)),
               "new_upstream_children": notices,
               "counts": built["counts"]}
@@ -150,7 +152,6 @@ def prepare(args) -> int:
     run([py, "tools/overviews.py", *(["--force"] if args.publish else [])])
     run([py, "tools/build_indexes.py"])
     REPORT.write_text(json.dumps(report, indent=2) + "\n")
-    output(notices=",".join(notices))
     if args.dry_run:
         output(changed="false", state_changed="false")
         return 0

@@ -26,7 +26,8 @@ was built from, so an unchanged collection keeps its overview. Needs
 rasterio, numpy, pmtiles and gdal_translate on PATH.
 
 A collection whose drawn files did not change reuses its published
-overview (`_sources/overviews/<collection>.json` holds the digest), so the
+overview (`_sources/overviews/<collection>.json` holds the digest and the
+SHA-256 of both files), so the
 weekly sync draws only what changed. `--force` redraws everything.
 """
 from __future__ import annotations
@@ -282,12 +283,13 @@ def digest(cid: str, items: list[dict]) -> str:
     return h.hexdigest()
 
 
-def fetch_published(cid: str, d: str) -> bool:
+def fetch_published(cid: str, d: str, get=None) -> bool:
     """Reuse the published overview of a collection whose drawn files did
-    not change, so a fresh runner does not redraw it. Its sidecar must carry
-    the same digest, and its bytes must match the file:checksum of the
-    published collection. False when there is none to reuse."""
-    from fetch_upstream import get
+    not change, so a fresh runner does not redraw it. The published sidecar
+    must carry the same digest, and the two files must match the SHA-256
+    it records. False when there is none to reuse."""
+    if get is None:
+        from fetch_upstream import get
     base = f"{cfg.PUBLIC_BASE}/{cfg.collection_path(cid)}"
     status, _, body = get(f"{cfg.PUBLIC_BASE}/_sources/overviews/{cid}.json")
     if status == 404:
@@ -295,20 +297,19 @@ def fetch_published(cid: str, d: str) -> bool:
     if status != 200:
         raise SystemExit(f"{cid}: published overview sidecar: HTTP {status}")
     info = json.loads(body)
-    if info.get("digest") != d:
+    sums = info.pop("sha256", None) or {}
+    if info.get("digest") != d or set(sums) != {"overview.tif", "overview.pmtiles"}:
         return False
-    status, _, body = get(f"{base}/collection.json")
-    if status != 200:
-        return False
-    assets = json.loads(body)["assets"]
     files = {}
-    for key, name in (("overview", "overview.tif"), ("overview-tiles", "overview.pmtiles")):
+    for name, want in sums.items():
         status, _, data = get(f"{base}/{name}")
-        if status != 200 or key not in assets:
+        if status == 404:
             return False
-        if "1220" + hashlib.sha256(data).hexdigest() != assets[key].get("file:checksum"):
-            raise SystemExit(f"{cid}: the published {name} does not match its "
-                             "file:checksum; something else wrote to the bucket")
+        if status != 200:
+            raise SystemExit(f"{cid}: published {name}: HTTP {status}")
+        if hashlib.sha256(data).hexdigest() != want:
+            raise SystemExit(f"{cid}: the published {name} does not match its sidecar's "
+                             "SHA-256; something else wrote to the bucket")
         files[name] = data
     OVERVIEWS.mkdir(parents=True, exist_ok=True)
     (OVERVIEWS / f"{cid}.tif").write_bytes(files["overview.tif"])

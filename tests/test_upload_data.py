@@ -204,6 +204,43 @@ with tempfile.TemporaryDirectory() as tmp:
         "the guard names the sentinel it found",
     )
 
+# --- --confirm passes the configured endpoint to the uploading clients --------
+# The gateway is a different host from AWS S3. Listing through it and then
+# uploading to the default endpoint sent the COG copies to the wrong place.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    write(root / "staging/data/a.tif")
+    gw_config = {
+        "write_prefix": "s3://portolan-mirrors/x",
+        "public_base": "https://data.example.org/x",
+        "publish_dir": "catalog",
+        "data_dir": str(root / "staging"),
+        "endpoint_url": "https://gateway.example.org",
+    }
+    seen = {}
+    saved = {n: getattr(upload_data, n) for n in
+             ("load_config", "remote_index", "aws_session", "upload_all")}
+    upload_data.load_config = lambda *a, **k: gw_config
+    upload_data.remote_index = lambda bucket, prefix, config: {}
+    upload_data.aws_session = lambda config: object()
+
+    def capture(session, bucket, uploads, config):
+        seen["config"] = config
+        return []
+
+    upload_data.upload_all = capture
+    argv = sys.argv
+    sys.argv = ["upload_data.py", "--confirm"]
+    try:
+        with redirect_stdout(io.StringIO()):
+            code = upload_data.main()
+    finally:
+        for n, v in saved.items():
+            setattr(upload_data, n, v)
+        sys.argv = argv
+    check(code == 0 and seen.get("config", {}).get("endpoint_url") == "https://gateway.example.org",
+          f"the upload uses the configured endpoint, got {seen}")
+
 if errors:
     print("\n".join(f"error  {e}" for e in errors))
     raise SystemExit(1)

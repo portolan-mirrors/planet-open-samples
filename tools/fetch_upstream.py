@@ -91,10 +91,20 @@ def rel_path(url: str) -> str:
     return path
 
 
-def crawl(workers: int) -> dict[str, bytes]:
-    """Every STAC document under the root, by path. Follows child and item
-    links only, never into an excluded child."""
+def known_tops() -> set[str]:
+    """The top directories under Planet's root that this mirror maps."""
+    return {s.split("/")[0] for c in cfg.COLLECTIONS.values() for s in c["sources"]}
+
+
+def crawl(workers: int, get=get) -> tuple[dict[str, bytes], list[str]]:
+    """Every STAC document under the root, by path, and the root children
+    this mirror neither maps nor excludes. Follows child and item links
+    only, never into an excluded child, and never into a new child of the
+    root: its documents and files are not read until a maintainer reviews
+    its licence and adds it to tools/site_config.py."""
     docs: dict[str, bytes] = {}
+    new_children: list[str] = []
+    known = known_tops()
     frontier = [cfg.UPSTREAM_ROOT]
     with ThreadPoolExecutor(workers) as pool:
         while frontier:
@@ -108,10 +118,18 @@ def crawl(workers: int) -> dict[str, bytes]:
                 docs[path] = body
                 doc = json.loads(body)
                 for link in doc.get("links", []):
-                    if link.get("rel") in ("child", "item"):
-                        frontier.append(urljoin(url, link["href"]))
+                    if link.get("rel") not in ("child", "item"):
+                        continue
+                    child = urljoin(url, link["href"])
+                    if path == "catalog.json":
+                        cpath = rel_path(child)
+                        if cpath not in cfg.EXCLUDED and cpath.split("/")[0] not in known:
+                            print(f"notice: Planet's root lists a new child {cpath}", flush=True)
+                            new_children.append(cpath)
+                            continue
+                    frontier.append(child)
             print(f"{len(docs)} STAC documents", flush=True)
-    return docs
+    return docs, sorted(set(new_children))
 
 
 def list_sn7() -> list[dict]:
@@ -236,18 +254,7 @@ def main() -> int:
     ap.add_argument("--workers", type=int, default=16)
     args = ap.parse_args()
     fetched = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    docs = crawl(args.workers)
-    root = json.loads(docs["catalog.json"])
-    known = {s.split("/")[0] for c in cfg.COLLECTIONS.values() for s in c["sources"]}
-    new_children = []
-    for link in root["links"]:
-        if link.get("rel") != "child":
-            continue
-        path = rel_path(urljoin(cfg.UPSTREAM_ROOT, link["href"]))
-        if path not in cfg.EXCLUDED and path.split("/")[0] not in known:
-            # Never mirrored without a review of its licence and content.
-            print(f"notice: Planet's root lists a new child {path}", flush=True)
-            new_children.append(path)
+    docs, new_children = crawl(args.workers)
     listing = list_sn7()
     print(f"{len(listing)} SpaceNet 7 objects listed", flush=True)
     by_key = {r["key"]: r for r in listing}

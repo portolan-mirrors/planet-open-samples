@@ -52,6 +52,46 @@ other = [dict(it) for it in items]
 other[0] = item("a1", "2020-01-01T00:00:00Z", A, ck="z")
 check(overviews.digest(cid, other) == d, "an item that is not drawn leaves the digest")
 
+# fetch_published: reuse only with the same digest and matching bytes.
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import tempfile  # noqa: E402
+
+tif, pm = b"tif-bytes", b"pmtiles-bytes"
+side = {"digest": "D", "items": ["a2"], "sha256": {
+    "overview.tif": hashlib.sha256(tif).hexdigest(),
+    "overview.pmtiles": hashlib.sha256(pm).hexdigest()}}
+
+
+def fake_get(served):
+    def get(url):
+        for suffix, body in served.items():
+            if url.endswith(suffix):
+                return 200, {}, body
+        return 404, {}, b""
+    return get
+
+
+served = {f"/_sources/overviews/{cid}.json": json.dumps(side).encode(),
+          "/overview.tif": tif, "/overview.pmtiles": pm}
+with tempfile.TemporaryDirectory() as t:
+    overviews.OVERVIEWS = Path(t)
+    check(overviews.fetch_published(cid, "D", get=fake_get(served)) is True
+          and (Path(t) / f"{cid}.tif").read_bytes() == tif
+          and (Path(t) / f"{cid}.pmtiles").read_bytes() == pm
+          and "sha256" not in json.loads((Path(t) / f"{cid}.json").read_text()),
+          "a matching published overview is reused")
+    check(overviews.fetch_published(cid, "E", get=fake_get(served)) is False,
+          "another digest is redrawn")
+    check(overviews.fetch_published(cid, "D", get=fake_get({})) is False,
+          "no sidecar, nothing to reuse")
+    bad = dict(served, **{"/overview.pmtiles": b"other"})
+    try:
+        overviews.fetch_published(cid, "D", get=fake_get(bad))
+        check(False, "a file that does not match its SHA-256 stops the run")
+    except SystemExit:
+        pass
+
 for e in errors:
     print(f"error  {e}")
 if errors:
